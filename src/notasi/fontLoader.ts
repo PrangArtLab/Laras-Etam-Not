@@ -37,13 +37,7 @@ export function validateFontArrayBuffer(
   if (base.startsWith('._')) {
     return {
       ok: false,
-      error: 'Berkas metadata macOS (._*) bukan berkas font asli. Pilih file .ttf asli.',
-    };
-  }
-  if (base.toLowerCase().endsWith('.woff') || base.toLowerCase().endsWith('.woff2')) {
-    return {
-      ok: false,
-      error: 'Gunakan berkas .ttf resmi Kridhamardawa, bukan .woff hasil konversi.',
+      error: 'Berkas metadata macOS (._*) bukan berkas font asli. Pilih file .otf atau .ttf asli.',
     };
   }
   if (buffer.byteLength < 1024) {
@@ -51,15 +45,17 @@ export function validateFontArrayBuffer(
   }
   const bytes = new Uint8Array(buffer.slice(0, 4));
   const tag = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
-  const isTrueType =
+  const isValidFont =
     (bytes[0] === 0x00 && bytes[1] === 0x01 && bytes[2] === 0x00 && bytes[3] === 0x00) ||
     tag === 'true' ||
-    tag === 'OTTO';
+    tag === 'OTTO' ||
+    tag === 'wOFF' ||
+    tag === 'wOF2';
 
-  if (!isTrueType) {
+  if (!isValidFont) {
     return {
       ok: false,
-      error: 'Format header TTF/OTF tidak dikenali. Pastikan Anda mengunggah Kridhamardawa .ttf resmi.',
+      error: 'Format header OTF/TTF tidak dikenali. Pastikan Anda mengunggah Kridhamardawa .otf atau .ttf resmi.',
     };
   }
   return { ok: true };
@@ -68,53 +64,34 @@ export function validateFontArrayBuffer(
 export function detectSystemKridhamardawaFont(): boolean {
   if (typeof document === 'undefined') return false;
   try {
-    if (document.fonts && typeof document.fonts.check === 'function') {
-      if (document.fonts.check('24px "Kridhamardawa"')) {
-        // Verifikasi lebih lanjut lewat canvas agar tidak tertukar fallback browser
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return true;
-        const probe = 'npg=jklqwert!@#$%12345';
-        ctx.font = '24px monospace';
-        const wMono = ctx.measureText(probe).width;
-        ctx.font = '24px serif';
-        const wSerif = ctx.measureText(probe).width;
-        ctx.font = '24px sans-serif';
-        const wSans = ctx.measureText(probe).width;
-        ctx.font = '24px "Kridhamardawa", monospace';
-        const wKridhaMono = ctx.measureText(probe).width;
-        ctx.font = '24px "Kridhamardawa", serif';
-        const wKridhaSerif = ctx.measureText(probe).width;
-        ctx.font = '24px "Kridhamardawa", sans-serif';
-        const wKridhaSans = ctx.measureText(probe).width;
-        return (
-          Math.abs(wKridhaMono - wMono) > 0.5 &&
-          Math.abs(wKridhaSerif - wSerif) > 0.5 &&
-          Math.abs(wKridhaSans - wSans) > 0.5
-        );
-      }
-    }
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
-    if (!ctx) return false;
-    const probe = 'npg=jklqwert!@#$%12345';
-    ctx.font = '24px monospace';
-    const wMono = ctx.measureText(probe).width;
-    ctx.font = '24px serif';
-    const wSerif = ctx.measureText(probe).width;
-    ctx.font = '24px sans-serif';
-    const wSans = ctx.measureText(probe).width;
-    ctx.font = '24px "Kridhamardawa", monospace';
-    const wKridhaMono = ctx.measureText(probe).width;
-    ctx.font = '24px "Kridhamardawa", serif';
-    const wKridhaSerif = ctx.measureText(probe).width;
-    ctx.font = '24px "Kridhamardawa", sans-serif';
-    const wKridhaSans = ctx.measureText(probe).width;
-    return (
-      Math.abs(wKridhaMono - wMono) > 0.5 &&
-      Math.abs(wKridhaSerif - wSerif) > 0.5 &&
-      Math.abs(wKridhaSans - wSans) > 0.5
-    );
+    if (ctx) {
+      const probe = 'npg=jklqwert!@#$%12345';
+      ctx.font = '24px monospace';
+      const wMono = ctx.measureText(probe).width;
+      ctx.font = '24px serif';
+      const wSerif = ctx.measureText(probe).width;
+      ctx.font = '24px sans-serif';
+      const wSans = ctx.measureText(probe).width;
+      ctx.font = '24px "Kridhamardawa", monospace';
+      const wKridhaMono = ctx.measureText(probe).width;
+      ctx.font = '24px "Kridhamardawa", serif';
+      const wKridhaSerif = ctx.measureText(probe).width;
+      ctx.font = '24px "Kridhamardawa", sans-serif';
+      const wKridhaSans = ctx.measureText(probe).width;
+      if (
+        Math.abs(wKridhaMono - wMono) > 0.5 &&
+        Math.abs(wKridhaSerif - wSerif) > 0.5 &&
+        Math.abs(wKridhaSans - wSans) > 0.5
+      ) {
+        return true;
+      }
+    }
+    if (document.fonts && typeof document.fonts.check === 'function') {
+      return document.fonts.check('24px "Kridhamardawa"');
+    }
+    return false;
   } catch {
     return false;
   }
@@ -128,11 +105,10 @@ export async function registerFontBufferInBrowser(
   const face = new FontFace('Kridhamardawa', buffer, {
     weight,
     style: 'normal',
-    display: 'swap',
+    display: 'block',
   });
   await face.load();
   document.fonts.add(face);
-  // Pastikan font benar-benar siap sebelum komponen notasi dirender ulang
   await document.fonts.load(`${weight === '700' ? 'bold ' : ''}24px "Kridhamardawa"`);
 }
 
@@ -241,6 +217,8 @@ export async function uploadFontFilesToDb(
 }
 
 const BUNDLED_FONT_CANDIDATES: Array<{ path: string; name: string; weight: '400' | '700' }> = [
+  { path: 'fonts/kridhamardawa-regular.otf', name: 'kridhamardawa-regular.otf', weight: '400' },
+  { path: 'fonts/kridhamardawa-bold.otf', name: 'kridhamardawa-bold.otf', weight: '700' },
   { path: 'fonts/kridhamardawa-regular.ttf', name: 'kridhamardawa-regular.ttf', weight: '400' },
   { path: 'fonts/kridhamardawa-bold.ttf', name: 'kridhamardawa-bold.ttf', weight: '700' },
 ];
@@ -254,8 +232,10 @@ export async function loadBundledFontsFromPublic(): Promise<{ loaded: boolean; n
     './';
   const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
   const loadedNames: string[] = [];
+  const loadedWeights = new Set<'400' | '700'>();
 
   for (const candidate of BUNDLED_FONT_CANDIDATES) {
+    if (loadedWeights.has(candidate.weight)) continue;
     try {
       const res = await fetch(`${normalizedBase}${candidate.path}`);
       if (!res.ok) continue;
@@ -265,6 +245,7 @@ export async function loadBundledFontsFromPublic(): Promise<{ loaded: boolean; n
       const check = validateFontArrayBuffer(candidate.name, buffer);
       if (!check.ok) continue;
       await registerFontBufferInBrowser(buffer, candidate.weight);
+      loadedWeights.add(candidate.weight);
       loadedNames.push(candidate.name);
     } catch {
       // Abaikan kandidat yang tidak tersedia
