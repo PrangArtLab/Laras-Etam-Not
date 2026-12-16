@@ -193,14 +193,43 @@
           showBootFallback(reason);
         }
 
+        function isCriticalAppAsset(target) {
+          if (!target || !target.tagName) return false;
+          var tag = target.tagName;
+          var url = '';
+          if (tag === 'SCRIPT') {
+            url = target.src || target.getAttribute('src') || '';
+          } else if (tag === 'LINK') {
+            var rel = (target.getAttribute('rel') || '').toLowerCase();
+            if (rel !== 'stylesheet' && rel !== 'modulepreload') return false;
+            url = target.href || target.getAttribute('href') || '';
+          } else {
+            return false;
+          }
+          if (!url) return false;
+          try {
+            var parsed = new URL(url, window.location.href);
+            if (parsed.origin !== window.location.origin) {
+              return false;
+            }
+          } catch (e) {}
+          return true;
+        }
+
         window.addEventListener(
           'error',
           function (event) {
             if (window.__LARAS_ETAM_MOUNTED__) return;
             var target = event && event.target;
-            if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
+            if (isCriticalAppAsset(target)) {
               var assetUrl = target.src || target.href || 'modul aplikasi';
-              tryAutoRecoverOnce('Gagal memuat aset: ' + assetUrl);
+              if (assetUrl.indexOf('/src/main.tsx') !== -1 && /\.github\.io$/i.test(window.location.hostname || '')) {
+                showBootFallback(
+                  'Halaman GitHub Pages masih memuat kode sumber mentah (/src/main.tsx), bukan hasil build produksi. Pastikan Settings -> Pages -> Source dipilih "GitHub Actions" dan workflow deploy selesai.'
+                );
+                return;
+              }
+              tryAutoRecoverOnce('Gagal memuat aset aplikasi: ' + assetUrl);
               return;
             }
             if (event && event.message) {
@@ -214,7 +243,7 @@
           if (window.__LARAS_ETAM_MOUNTED__) return;
           var reason = event && event.reason;
           var msg = reason && reason.message ? reason.message : String(reason || '');
-          if (/dynamically imported module|Loading chunk|Importing a module script failed|Failed to fetch/i.test(msg)) {
+          if (/dynamically imported module|Loading chunk|Importing a module script failed/i.test(msg)) {
             tryAutoRecoverOnce(msg);
           }
         });
@@ -224,7 +253,7 @@
           if (!window.__LARAS_ETAM_MOUNTED__ && (!root || root.childElementCount === 0)) {
             tryAutoRecoverOnce('Waktu pemuatan aplikasi habis. Periksa koneksi atau bersihkan cache.');
           }
-        }, 12000);
+        }, 18000);
       })();
     </script>
   </head>

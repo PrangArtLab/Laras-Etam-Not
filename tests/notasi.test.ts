@@ -1852,6 +1852,7 @@ test('Anti-blankpage safeguards: pre-mount watchdog, vite:preloadError, and lazy
   assert.ok(indexHtml.includes('__LARAS_ETAM_MOUNTED__'));
   assert.ok(indexHtml.includes('__larasEtamShowBootFallback'));
   assert.ok(indexHtml.includes('__larasEtamRecoverCaches'));
+  assert.ok(indexHtml.includes('isCriticalAppAsset'));
   assert.ok(indexHtml.includes('<noscript>'));
 
   const mainTsx = fs.readFileSync(path.join(root, 'src', 'main.tsx'), 'utf8');
