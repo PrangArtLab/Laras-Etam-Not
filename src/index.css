@@ -1,6 +1,29 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@font-face {
+  font-family: "Kridhamardawa";
+  src:
+    url("/fonts/kridhamardawa-regular.otf") format("opentype"),
+    url("./fonts/kridhamardawa-regular.otf") format("opentype"),
+    url("/fonts/kridhamardawa-regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Kridhamardawa";
+  src:
+    url("/fonts/kridhamardawa-bold.otf") format("opentype"),
+    url("./fonts/kridhamardawa-bold.otf") format("opentype"),
+    url("/fonts/kridhamardawa-bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+}
+
+
 /* Token desain Studio Nusantara — Terang: Crisp Slate & Gold; Gelap: Midnight Navy Blue & Gold */
 :root {
   --bg: #e6ebf4;
@@ -123,11 +146,15 @@
   }
 
   .font-kridhamardawa {
-    font-family: "Kridhamardawa", "Plus Jakarta Sans", sans-serif;
-    font-kerning: none;
+    font-family: "Kridhamardawa", serif;
+    font-kerning: normal;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-variant-ligatures: common-ligatures contextual discretionary-ligatures;
     text-transform: none;
     line-height: 1.15;
-    --km-liga: 0;
+    --km-liga: 1;
     --km-ss01: 0;
     --km-ss02: 0;
     font-feature-settings:

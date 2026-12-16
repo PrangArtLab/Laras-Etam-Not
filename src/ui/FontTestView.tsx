@@ -105,7 +105,7 @@ export function FontTestView({
         </div>
 
         <p className="text-[#475569] dark:text-[#9eb0ce] leading-relaxed">
-          Font resmi <code>Kridhamardawa.ttf</code> disematkan langsung ke aplikasi dan dipadukan dengan renderer vektor agar seluruh simbol Kepatihan tetap tajam di desktop, tablet, dan ponsel.
+          Font resmi <code>Kridhamardawa.otf</code> disematkan langsung ke aplikasi dan dipadukan dengan renderer vektor agar seluruh simbol Kepatihan tetap tajam di desktop, tablet, dan ponsel.
         </p>
 
         <div className="space-y-2">

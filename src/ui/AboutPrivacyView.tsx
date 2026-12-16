@@ -67,7 +67,7 @@ export function AboutPrivacyView({ onOpenFontTest }: { onOpenFontTest: () => voi
           {KRIDHAMARDAWA_CREDIT}
         </p>
         <p className="text-[#475569] dark:text-[#9eb0ce] leading-relaxed">
-          Laras Etam menyertakan berkas font resmi <code>Kridhamardawa.ttf</code> dan mesin vektor
+          Laras Etam menyertakan berkas font resmi <code>Kridhamardawa.otf</code> dan mesin vektor
           bawaan aplikasi sehingga dapat langsung digunakan di semua perangkat tanpa instalasi manual.
         </p>
         <div className="pt-2 border-t border-[#cbd5e6] dark:border-[#1f355e] space-y-1">
