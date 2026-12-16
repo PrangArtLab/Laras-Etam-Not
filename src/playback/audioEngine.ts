@@ -10,6 +10,11 @@ import { getInstrumentCatalogEntry } from '../notasi/midiInstruments';
 import { DEFAULT_TUNING } from '../notasi/tuning';
 import { PlaybackEvent, PlaybackPlan } from './scheduler';
 import { sharedWebMidiOutput } from './webMidiOutput';
+import {
+  KENDHANG_AUDIO_SAMPLES,
+  KENDHANG_SAMPLE_FALLBACKS,
+  resolveKendhangAudioFile,
+} from '../notasi/kridhamardawaPlaybackBridge';
 import { ArticulationType, DYNAMIC_VELOCITY_MAP } from '../audio/AudioEngine';
 import { resolveCatalogInstrument } from '../audio/instrumentCatalog';
 import {
@@ -88,6 +93,9 @@ export class GamelanAudioEngine {
   private masterVolume = 0.85;
   private tuning: TuningMap = DEFAULT_TUNING;
   private customSamples = new Map<string, AudioBuffer>();
+  private kendhangWavBuffers = new Map<string, AudioBuffer>();
+  private kendhangWavLoading = new Map<string, Promise<AudioBuffer | null>>();
+  private kendhangSampleBaseUrl = 'samples/kendang/';
   private webMidiOutEnabled = false;
   private rrCounters = new Map<string, number>();
 
@@ -172,10 +180,77 @@ export class GamelanAudioEngine {
     return sharedSampleBank.subscribe(listener);
   }
 
+
+  public setKendhangSampleBaseUrl(baseUrl: string): void {
+    this.kendhangSampleBaseUrl = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  }
+
+  public registerKendhangWavBuffer(kendhangKode: string, buffer: AudioBuffer): void {
+    this.kendhangWavBuffers.set(kendhangKode.toLowerCase(), buffer);
+  }
+
+  private resolvePrimaryKendhangKey(kendhangKode?: string): string {
+    const raw = (kendhangKode ?? 'dhah').toLowerCase();
+    if (KENDHANG_AUDIO_SAMPLES[raw]) return raw;
+    return KENDHANG_SAMPLE_FALLBACKS[raw] ?? 'dhah';
+  }
+
+  public async ensureKendhangWavSamples(
+    ctx: BaseAudioContext,
+    kodes?: Iterable<string>
+  ): Promise<void> {
+    if (typeof fetch !== 'function') return;
+    const targets = kodes ? Array.from(kodes) : Object.keys(KENDHANG_AUDIO_SAMPLES);
+    const primaryKeys = new Set<string>(targets.map((k) => this.resolvePrimaryKendhangKey(k)));
+
+    const baseEnv =
+      (typeof import.meta !== 'undefined' &&
+        (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL) ||
+      './';
+    const normalizedRoot = baseEnv.endsWith('/') ? baseEnv : `${baseEnv}/`;
+
+    await Promise.all(
+      Array.from(primaryKeys).map(async (primaryKey) => {
+        if (this.kendhangWavBuffers.has(primaryKey)) return;
+        const existingPromise = this.kendhangWavLoading.get(primaryKey);
+        if (existingPromise) {
+          await existingPromise;
+          return;
+        }
+        const fileName = resolveKendhangAudioFile(primaryKey);
+        if (!fileName) return;
+
+        const url = `${normalizedRoot}${this.kendhangSampleBaseUrl}${encodeURIComponent(fileName)}`;
+        const promise = (async (): Promise<AudioBuffer | null> => {
+          try {
+            const res = await fetch(url);
+            if (!res.ok) return null;
+            const contentType = res.headers.get('content-type') ?? '';
+            if (contentType.includes('text/html')) return null;
+            const arr = await res.arrayBuffer();
+            const decoded = await ctx.decodeAudioData(arr);
+            this.kendhangWavBuffers.set(primaryKey, decoded);
+            return decoded;
+          } catch {
+            return null;
+          } finally {
+            this.kendhangWavLoading.delete(primaryKey);
+          }
+        })();
+
+        this.kendhangWavLoading.set(primaryKey, promise);
+        await promise;
+      })
+    );
+  }
+
   public async prepareSamplesForScore(score: Score): Promise<void> {
     if (typeof window === 'undefined') return;
     const ctx = this.ensureContext();
-    await sharedSampleBank.prepareScoreSamples(score, ctx);
+    await Promise.all([
+      sharedSampleBank.prepareScoreSamples(score, ctx),
+      this.ensureKendhangWavSamples(ctx),
+    ]);
   }
 
   public setVolume(vol: number): void {
@@ -240,6 +315,9 @@ export class GamelanAudioEngine {
       cat.timbreFamily
     );
     void sharedSampleBank.ensureInstrumentSamples(sampleKey, ctx);
+    if (sampleKey === 'kendang' || kendhangKode) {
+      void this.ensureKendhangWavSamples(ctx, kendhangKode ? [kendhangKode] : undefined);
+    }
 
     const now = ctx.currentTime + 0.01;
     const ev: PlaybackEvent = {
@@ -296,6 +374,12 @@ export class GamelanAudioEngine {
     sampleKeys.forEach((k) => {
       void sharedSampleBank.ensureInstrumentSamples(k, ctx);
     });
+    if (sampleKeys.has('kendang')) {
+      const usedKodes = plan.events
+        .map((e) => e.kendhangKode)
+        .filter((k): k is string => Boolean(k));
+      void this.ensureKendhangWavSamples(ctx, usedKodes.length > 0 ? usedKodes : undefined);
+    }
 
     this.nextEventIdx = plan.events.findIndex((e) => e.startTimeSec >= offset);
     if (this.nextEventIdx < 0) this.nextEventIdx = 0;
@@ -666,7 +750,7 @@ export class GamelanAudioEngine {
       return;
     }
 
-    // 2. Perkusi / Kendhang berbasis sampel multi-velocity + round-robin
+    // 2. Perkusi / Kendhang berbasis 16 sampel WAV Kridhamardawa (fallback ke sampleBank)
     if (
       ev.isPercussion ||
       family.startsWith('percussion_') ||
@@ -674,6 +758,8 @@ export class GamelanAudioEngine {
       sampleKey === 'kendang'
     ) {
       const kode = (ev.kendhangKode ?? 'dhah').toLowerCase();
+      const primaryKey = this.resolvePrimaryKendhangKey(kode);
+      const wavBuf = this.kendhangWavBuffers.get(primaryKey);
       const stopper = this.playBufferVoice(
         ctx,
         trackGain,
@@ -683,7 +769,11 @@ export class GamelanAudioEngine {
         ev.durationSec,
         noteVel,
         articulation,
-        { kendangKode: kode, isNaturalDecayInstrument: true }
+        {
+          kendangKode: primaryKey,
+          customBuffer: wavBuf,
+          isNaturalDecayInstrument: true,
+        }
       );
       if (needsChoke) voiceMap.set(ev.instrument, { stopAt: stopper });
       return;
@@ -780,6 +870,7 @@ export class GamelanAudioEngine {
       );
     }
     if (ev.isKethuk) {
+      const ketWav = this.kendhangWavBuffers.get('ket');
       this.playBufferVoice(
         ctx,
         trackGain,
@@ -789,7 +880,7 @@ export class GamelanAudioEngine {
         0.24,
         noteVel * 0.6,
         'muted_pitet',
-        { kendangKode: 'ket', isNaturalDecayInstrument: true }
+        { kendangKode: 'ket', customBuffer: ketWav, isNaturalDecayInstrument: true }
       );
     }
   }
@@ -816,9 +907,10 @@ export class GamelanAudioEngine {
       if (ev.isKempul) sampleKeys.add('kempul');
       if (ev.isKethuk) sampleKeys.add('kendang');
     }
-    await Promise.all(
-      Array.from(sampleKeys).map((k) => sharedSampleBank.ensureInstrumentSamples(k, offline))
-    );
+    await Promise.all([
+      ...Array.from(sampleKeys).map((k) => sharedSampleBank.ensureInstrumentSamples(k, offline)),
+      ...(sampleKeys.has('kendang') ? [this.ensureKendhangWavSamples(offline)] : []),
+    ]);
 
     const master = offline.createGain();
     master.gain.value = 0.85;

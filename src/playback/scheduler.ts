@@ -20,6 +20,10 @@ import { getTokenBeatWeight } from '../model/validation';
 import { getNoteFrequency, DEFAULT_TUNING } from '../notasi/tuning';
 import { getInstrumentCatalogEntry } from '../notasi/midiInstruments';
 import { resolveCustomGlyph } from '../notasi/customNotation';
+import {
+  KRIDHAMARDAWA_SYMBOL_MAPPINGS,
+  resolveKendhangAudioFile,
+} from '../notasi/kridhamardawaPlaybackBridge';
 import { getDynamicGainMultiplier, resolveBarAccidentals } from '../notasi/teoriAngka';
 import { resolveCatalogInstrument } from '../audio/instrumentCatalog';
 import type {
@@ -51,6 +55,7 @@ export interface PlaybackEvent {
   isMetronome?: boolean;
   metronomeAccent?: MetronomeAccentLevel;
   kendhangKode?: string;
+  audioFile?: string;
   gregelDepthCents?: number;
   gregelRateHz?: number;
   customWavDataUrl?: string;
@@ -394,6 +399,10 @@ export function buildPlaybackPlan(score: Score, opts: BuildPlanOptions = {}): Pl
               }
 
               if (tok.tipe === 'kendhang' || isPerc) {
+                const rawKode = tok.kode ?? (tok.derajat ? String(tok.derajat) : 'dhah');
+                const symSpec = KRIDHAMARDAWA_SYMBOL_MAPPINGS[rawKode];
+                const resolvedKode = symSpec?.kendhangKode ?? rawKode.toLowerCase();
+                const resolvedAudioFile = symSpec?.audioFile ?? resolveKendhangAudioFile(resolvedKode);
                 events.push({
                   startTimeSec: cursorSec,
                   durationSec: 0.25,
@@ -406,7 +415,8 @@ export function buildPlaybackPlan(score: Score, opts: BuildPlanOptions = {}): Pl
                   midiChannel: 9,
                   isPercussion: true,
                   percussionMidiNote: cat.percussionMidiNote ?? 60,
-                  kendhangKode: tok.kode ?? (tok.derajat ? String(tok.derajat) : 'dhah'),
+                  kendhangKode: resolvedKode,
+                  ...(resolvedAudioFile ? { audioFile: resolvedAudioFile } : {}),
                   dynamic: engineDynamic,
                   articulation,
                   address: {
