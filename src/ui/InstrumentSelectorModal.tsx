@@ -232,13 +232,25 @@ export function InstrumentSelectorModal({
     }
   };
 
-  const handlePreviewNusantara = (id: InstrumentType) => {
+  const handlePreviewNusantara = async (id: InstrumentType) => {
     setPreviewingId(id);
-    const cat = resolveCatalogInstrument(id);
-    sharedAudioEngine.previewSingleNote(261.63, [], id, cat?.id);
-    window.setTimeout(() => {
-      setPreviewingId((prev) => (prev === id ? null : prev));
-    }, 320);
+    try {
+      const entry = INSTRUMENT_CATALOG.find((item) => item.id === id);
+      const cat = resolveCatalogInstrument(id);
+      const isPerc = Boolean(entry?.isPercussion);
+      await sharedAudioEngine.previewSingleNote(
+        261.63,
+        [],
+        id,
+        cat?.id,
+        'normal',
+        isPerc ? 'dhah' : undefined
+      );
+    } finally {
+      window.setTimeout(() => {
+        setPreviewingId((prev) => (prev === id ? null : prev));
+      }, 320);
+    }
   };
 
   const handlePickCatalog = (entry: CatalogInstrument) => {

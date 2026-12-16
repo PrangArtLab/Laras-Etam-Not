@@ -24,6 +24,7 @@ import {
   clearGuestProjects,
   exportFullWorkspaceBackup,
 } from '../editor/storage';
+import { triggerBlobDownload } from '../export/downloadHelper';
 
 interface AccountViewProps {
   user: User | null;
@@ -62,14 +63,9 @@ export function AccountView({
     try {
       const dump = await exportFullWorkspaceBackup();
       const blob = new Blob([JSON.stringify(dump, null, 2)], {
-        type: 'application/json',
+        type: 'application/json;charset=utf-8',
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `laras-etam-arsip-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, `laras-etam-arsip-${new Date().toISOString().slice(0, 10)}.json`);
       setStatusMsg({ type: 'ok', text: 'Arsip seluruh partitur dan pengaturan berhasil diunduh.' });
     } catch (err) {
       setStatusMsg({

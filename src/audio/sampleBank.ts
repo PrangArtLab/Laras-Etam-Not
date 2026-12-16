@@ -255,25 +255,83 @@ function seededNoise(seed: number): () => number {
   };
 }
 
-function getKendangVariantMultiplier(kode?: string): { pitchScale: number; dampScale: number; slapWeight: number } {
-  const k = (kode ?? 'dhah').toLowerCase();
-  if (k.includes('tak') || k.includes('t') === true && k === 't') {
-    return { pitchScale: 1.85, dampScale: 0.42, slapWeight: 1.4 };
+export function getKendangVariantMultiplier(kode?: string): {
+  pitchScale: number;
+  dampScale: number;
+  slapWeight: number;
+} {
+  const k = (kode ?? 'dhah').trim().toLowerCase();
+  switch (k) {
+    // Pukulan tinggi tajam & kering (ketipung / sabet / tamparan)
+    case 'tak':
+    case 't':
+      return { pitchScale: 1.85, dampScale: 0.42, slapWeight: 1.4 };
+    case 'teg':
+      return { pitchScale: 1.65, dampScale: 0.38, slapWeight: 1.3 };
+    case 'ket':
+    case 'k':
+      return { pitchScale: 1.48, dampScale: 0.35, slapWeight: 1.2 };
+    case 'kret':
+      return { pitchScale: 1.56, dampScale: 0.44, slapWeight: 1.32 };
+    case 'trang':
+      return { pitchScale: 1.62, dampScale: 0.56, slapWeight: 1.28 };
+    case 'plak':
+      return { pitchScale: 1.38, dampScale: 0.5, slapWeight: 1.36 };
+    case 'sut':
+      return { pitchScale: 1.44, dampScale: 0.48, slapWeight: 1.24 };
+    case 'tlok':
+    case 'tok':
+      return { pitchScale: 1.34, dampScale: 0.52, slapWeight: 1.1 };
+
+    // Pukulan sedang / terbuka kanan-kiri
+    case 'dlang':
+      return { pitchScale: 1.25, dampScale: 0.72, slapWeight: 0.95 };
+    case 'tlong':
+      return { pitchScale: 1.22, dampScale: 0.84, slapWeight: 0.85 };
+    case 'tlung':
+      return { pitchScale: 1.28, dampScale: 0.8, slapWeight: 0.82 };
+    case 'thung':
+    case 'p':
+      return { pitchScale: 1.18, dampScale: 0.9, slapWeight: 0.65 };
+    case 'tong':
+      return { pitchScale: 1.14, dampScale: 0.82, slapWeight: 0.72 };
+    case 'ndang':
+      return { pitchScale: 1.12, dampScale: 0.88, slapWeight: 0.78 };
+    case 'ndak':
+      return { pitchScale: 1.32, dampScale: 0.58, slapWeight: 1.05 };
+    case 'hen':
+      return { pitchScale: 1.06, dampScale: 0.55, slapWeight: 0.82 };
+    case 'hut':
+      return { pitchScale: 0.98, dampScale: 0.52, slapWeight: 0.88 };
+
+    // Pukulan tengah & kempyang/lung
+    case 'lang':
+      return { pitchScale: 1.04, dampScale: 0.98, slapWeight: 0.62 };
+    case 'lung':
+    case 'l':
+      return { pitchScale: 0.92, dampScale: 1.15, slapWeight: 0.45 };
+    case 'ndong':
+      return { pitchScale: 0.96, dampScale: 1.05, slapWeight: 0.52 };
+    case 'dlong':
+    case 'dlok':
+    case 'ndlok':
+      return { pitchScale: 0.88, dampScale: 1.12, slapWeight: 0.6 };
+    case 'dhang':
+      return { pitchScale: 0.86, dampScale: 1.16, slapWeight: 0.58 };
+    case 'dhen':
+      return { pitchScale: 0.85, dampScale: 0.95, slapWeight: 0.54 };
+    case 'dhet':
+      return { pitchScale: 0.9, dampScale: 0.6, slapWeight: 0.76 };
+    case 'ndout':
+      return { pitchScale: 0.94, dampScale: 1.02, slapWeight: 0.48 };
+
+    // Pukulan bêm / dhah / besar terbuka (default)
+    case 'dhah':
+    case 'b':
+    case 'd':
+    default:
+      return { pitchScale: 0.82, dampScale: 1.25, slapWeight: 0.5 };
   }
-  if (k.includes('ket') || k.includes('k')) {
-    return { pitchScale: 1.48, dampScale: 0.35, slapWeight: 1.2 };
-  }
-  if (k.includes('thung') || k.includes('p')) {
-    return { pitchScale: 1.18, dampScale: 0.9, slapWeight: 0.65 };
-  }
-  if (k.includes('lung') || k.includes('l')) {
-    return { pitchScale: 0.92, dampScale: 1.15, slapWeight: 0.45 };
-  }
-  if (k.includes('dlang')) {
-    return { pitchScale: 1.25, dampScale: 0.72, slapWeight: 0.95 };
-  }
-  // dhah / bem default
-  return { pitchScale: 0.82, dampScale: 1.25, slapWeight: 0.5 };
 }
 
 /**

@@ -3,6 +3,7 @@ import { Gatra, Score, Token } from '../model/types';
 import { tokenToKridhamardawaRaw } from '../notasi/conversion';
 import { KRIDHAMARDAWA_CREDIT } from '../notasi/kridhamardawa';
 import { formatKeySignatureLabel, formatTempoDisplay } from '../notasi/teoriAngka';
+import { canvasToPngBlob, triggerBlobDownload, triggerDataUrlDownload } from './downloadHelper';
 
 interface PngRow {
   kind: 'section' | 'inst' | 'row-kepatihan' | 'row-angka';
@@ -255,11 +256,18 @@ export function downloadScorePngPages(score: Score): number {
     ctx.fillText(KRIDHAMARDAWA_CREDIT.slice(0, 125), margin, height - margin - 16);
     ctx.fillText(`Halaman ${p + 1} / ${totalPages}`, width - margin - 120, height - margin - 16);
 
-    const dataUrl = canvas.toDataURL('image/png');
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = `${slug}-hal-${p + 1}.png`;
-    a.click();
+    const fileName = `${slug}-hal-${p + 1}.png`;
+    const pageIndex = p;
+    void canvasToPngBlob(canvas).then((blob) => {
+      const delayMs = pageIndex * 160;
+      window.setTimeout(() => {
+        if (blob) {
+          triggerBlobDownload(blob, fileName);
+        } else {
+          triggerDataUrlDownload(canvas.toDataURL('image/png'), fileName);
+        }
+      }, delayMs);
+    });
   }
 
   return totalPages;

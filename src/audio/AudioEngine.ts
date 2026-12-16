@@ -101,6 +101,7 @@ export class UniversalScoreAudioEngine {
   private masterLimiter: Tone.Limiter | null = null;
   private roomReverb: Tone.Reverb | null = null;
   private dryBus: Tone.Gain | null = null;
+  private drumBus: AudioNode | null = null;
   private masterOutNode: AudioNode | null = null;
   private isStarted = false;
 
@@ -126,6 +127,48 @@ export class UniversalScoreAudioEngine {
     }).connect(this.masterLimiter);
   }
 
+  private getOrCreateDrumBus(): AudioNode | null {
+    if (typeof window === 'undefined') return null;
+    if (this.drumBus) return this.drumBus;
+    try {
+      const toneCtx = Tone.getContext();
+      const bus = toneCtx.createGain();
+      bus.gain.value = 0.88;
+      Tone.connect(bus, this.roomReverb ?? Tone.getDestination());
+      this.drumBus = bus as unknown as AudioNode;
+      return this.drumBus;
+    } catch {
+      return null;
+    }
+  }
+
+  private triggerMembraneStrokeSafe(
+    inst: CatalogInstrument,
+    atToneTime: number,
+    velocity: number
+  ): void {
+    const bus = this.getOrCreateDrumBus();
+    const rawCtx = Tone.getContext().rawContext as BaseAudioContext;
+    if (bus && rawCtx) {
+      try {
+        const safeTime = Math.max(rawCtx.currentTime, atToneTime);
+        synthesizeKendhangStroke(rawCtx, bus, {
+          kode: inst.timbreProfile === 'metal_percussion' ? inst.id : 'dhah',
+          instrumentId: inst.id,
+          timbreFamily: inst.timbreProfile,
+          startTime: safeTime,
+          velocity,
+          isMetallic: inst.timbreProfile === 'metal_percussion',
+        });
+        return;
+      } catch {
+        // Jatuhkan ke PolySynth Tone.MembraneSynth di bawah
+      }
+    }
+    const synth = this.profileSynths.get(inst.timbreProfile);
+    synth?.triggerAttackRelease('C2', 0.25, atToneTime, velocity);
+  }
+
   public attachHostAudio(ctx: AudioContext, destinationNode: AudioNode): void {
     if (typeof window === 'undefined') return;
     if (!this.masterLimiter) {
@@ -145,19 +188,20 @@ export class UniversalScoreAudioEngine {
 
   public async ensureAudioStarted(): Promise<void> {
     if (typeof window === 'undefined') return;
-    if (!this.isStarted) {
+    try {
       await Tone.start();
-      this.initGraph();
-      if (this.roomReverb) {
-        await this.roomReverb.ready;
+      const ctx = Tone.getContext();
+      if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted') {
+        await ctx.resume();
       }
-      this.isStarted = true;
-    } else if (!this.masterLimiter) {
-      this.initGraph();
-      if (this.roomReverb) {
-        await this.roomReverb.ready;
-      }
+    } catch {
+      // Abaikan jika context belum bisa dibuka
     }
+    this.initGraph();
+    if (this.roomReverb) {
+      await this.roomReverb.ready;
+    }
+    this.isStarted = true;
   }
 
   public setInstrumentTuning(instrumentId: string, detuneCents: number): void {
@@ -547,17 +591,11 @@ export class UniversalScoreAudioEngine {
       this.samplers
         .get(inst.id)!
         .triggerAttackRelease(freq, expr.effectiveDurationSec, now, expr.effectiveVelocity);
-    } else if (expr.effectiveProfile === 'membrane_drum') {
-      const rawCtx = Tone.getContext().rawContext as AudioContext;
-      const drumBus = rawCtx.createGain();
-      drumBus.gain.value = 0.88;
-      Tone.connect(drumBus, this.roomReverb ?? Tone.getDestination());
-      synthesizeKendhangStroke(rawCtx, drumBus, {
-        kode: 'dhah',
-        instrumentId: inst.id,
-        startTime: now + 0.005,
-        velocity: expr.effectiveVelocity,
-      });
+    } else if (
+      expr.effectiveProfile === 'membrane_drum' ||
+      expr.effectiveProfile === 'metal_percussion'
+    ) {
+      this.triggerMembraneStrokeSafe(inst, now + 0.005, expr.effectiveVelocity);
     } else {
       const synth = this.profileSynths.get(expr.effectiveProfile);
       synth?.triggerAttackRelease(
@@ -611,17 +649,8 @@ export class UniversalScoreAudioEngine {
     ) => {
       if (useSampler && this.samplers.has(inst.id)) {
         this.samplers.get(inst.id)!.triggerAttackRelease(freq, dur, at, vel);
-      } else if (profile === 'membrane_drum') {
-        const rawCtx = Tone.getContext().rawContext as AudioContext;
-        const drumBus = rawCtx.createGain();
-        drumBus.gain.value = 0.88;
-        Tone.connect(drumBus, this.roomReverb ?? Tone.getDestination());
-        synthesizeKendhangStroke(rawCtx, drumBus, {
-          kode: 'dhah',
-          instrumentId: inst.id,
-          startTime: at,
-          velocity: vel,
-        });
+      } else if (profile === 'membrane_drum' || profile === 'metal_percussion') {
+        this.triggerMembraneStrokeSafe(inst, at, vel);
       } else {
         const synth = this.profileSynths.get(profile);
         synth?.triggerAttackRelease(freq, dur, at, vel);

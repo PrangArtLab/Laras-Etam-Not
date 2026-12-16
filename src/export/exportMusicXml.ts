@@ -7,6 +7,7 @@ import { getEffectiveSistemNada } from '../model/migration';
 import { resolveEffectiveSectionTimeSignature, resolveSectionNotation } from '../model/notationContext';
 import { calculateTokenBeats } from '../notasi/teoriAngka';
 import { DEFAULT_TUNING, getNoteFrequency } from '../notasi/tuning';
+import { triggerBlobDownload } from './downloadHelper';
 
 const DIVISIONS = 480;
 
@@ -344,12 +345,5 @@ export function downloadScoreMusicXml(score: Score, tuning: TuningMap = DEFAULT_
   const slug =
     (score.judul || 'partitur').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'partitur';
   const blob = new Blob([xml], { type: 'application/vnd.recordare.musicxml+xml;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${slug}.musicxml`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, `${slug}.musicxml`);
 }

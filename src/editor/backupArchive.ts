@@ -7,6 +7,7 @@ import {
   TuningMap,
 } from '../model/types';
 import { migrateScoreToCurrentVersion } from '../model/migration';
+import { triggerBlobDownload } from '../export/downloadHelper';
 
 export interface LarasEtamBackupArchive {
   format: 'laras-etam-studio-backup';
@@ -44,13 +45,8 @@ export function createBackupArchive(data: {
 export function downloadBackupArchive(archive: LarasEtamBackupArchive): void {
   const json = JSON.stringify(archive, null, 2);
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
   const dateStr = new Date().toISOString().slice(0, 10);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `laras-etam-cadangan-lengkap-${dateStr}.laras-backup.json`;
-  a.click();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, `laras-etam-cadangan-lengkap-${dateStr}.laras-backup.json`);
 }
 
 export function parseBackupArchive(raw: string): LarasEtamBackupArchive {

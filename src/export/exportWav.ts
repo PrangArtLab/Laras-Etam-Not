@@ -7,6 +7,7 @@ import {
 } from '../model/types';
 import { buildPlaybackPlan } from '../playback/scheduler';
 import { DEFAULT_MIXER_STATE, sharedAudioEngine } from '../playback/audioEngine';
+import { triggerBlobDownload } from './downloadHelper';
 
 export interface WavExportOptions {
   sampleRate: 44100 | 48000;
@@ -102,14 +103,9 @@ export async function downloadScoreWav(
   );
   const { blob, peakDb } = encodeWavPcm16(audioBuffer, opts.sampleRate);
 
-  const url = URL.createObjectURL(blob);
   const slug =
     (score.judul || 'partitur').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'partitur';
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${slug}-${opts.sampleRate / 1000}kHz.wav`;
-  a.click();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, `${slug}-${opts.sampleRate / 1000}kHz.wav`);
 
   return {
     durationSec: audioBuffer.duration,

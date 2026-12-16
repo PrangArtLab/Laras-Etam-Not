@@ -5,18 +5,14 @@ import {
   neutralAngkaJsonToScore,
   scoreToNeutralAngkaJson,
 } from '../notasi/teoriAngka';
+import { triggerBlobDownload } from './downloadHelper';
 
 export function downloadScoreJson(score: Score): void {
   const json = JSON.stringify(score, null, 2);
   const slug =
     (score.judul || 'partitur').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'partitur';
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${slug}.laras.json`;
-  a.click();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, `${slug}.laras.json`);
 }
 
 export function downloadNeutralAngkaJson(score: Score): void {
@@ -25,12 +21,7 @@ export function downloadNeutralAngkaJson(score: Score): void {
   const slug =
     (score.judul || 'lagu-not-angka').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'lagu-not-angka';
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${slug}.notangka.json`;
-  a.click();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, `${slug}.notangka.json`);
 }
 
 export function importScoreFromJsonString(

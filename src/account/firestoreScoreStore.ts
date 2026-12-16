@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  Firestore,
   getDoc,
   getDocs,
   getFirestore,
@@ -14,8 +15,15 @@ import { Score } from '../model/types';
 import { getFirebaseApp } from './firebaseClient';
 
 const MAX_DOCUMENT_BYTES = 700 * 1024;
-const firestore = getFirestore(getFirebaseApp());
+let cachedFirestore: Firestore | null = null;
 const pendingScoreWrites = new Map<string, Promise<void>>();
+
+function getFirestoreDb(): Firestore {
+  if (!cachedFirestore) {
+    cachedFirestore = getFirestore(getFirebaseApp());
+  }
+  return cachedFirestore;
+}
 
 function assertValidDocumentId(id: string): void {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) {
@@ -30,7 +38,7 @@ function byteLength(value: unknown): number {
 function getProjectRef(uid: string, scoreId: string) {
   assertValidDocumentId(uid);
   assertValidDocumentId(scoreId);
-  return doc(firestore, 'users', uid, 'projects', scoreId);
+  return doc(getFirestoreDb(), 'users', uid, 'projects', scoreId);
 }
 
 async function persistScore(uid: string, score: Score): Promise<void> {
@@ -72,7 +80,7 @@ async function persistScore(uid: string, score: Score): Promise<void> {
   const sectionCollection = collection(projectRef, 'bagian');
   const existingSections = await getDocs(sectionCollection);
   const currentIds = new Set(bagianIds);
-  const batch = writeBatch(firestore);
+  const batch = writeBatch(getFirestoreDb());
 
   for (const sectionDoc of existingSections.docs) {
     if (!currentIds.has(sectionDoc.id)) batch.delete(sectionDoc.ref);
@@ -113,7 +121,7 @@ export async function saveScoreToFirestore(uid: string, score: Score): Promise<v
 
 export async function listScoresFromFirestore(uid: string): Promise<Score[]> {
   assertValidDocumentId(uid);
-  const projects = await getDocs(collection(firestore, 'users', uid, 'projects'));
+  const projects = await getDocs(collection(getFirestoreDb(), 'users', uid, 'projects'));
 
   return Promise.all(
     projects.docs.map(async (projectDoc) => {
@@ -160,7 +168,7 @@ export async function deleteScoreFromFirestore(uid: string, scoreId: string): Pr
   await pendingScoreWrites.get(`${uid}/${scoreId}`)?.catch(() => undefined);
   const projectRef = getProjectRef(uid, scoreId);
   const sections = await getDocs(collection(projectRef, 'bagian'));
-  const batch = writeBatch(firestore);
+  const batch = writeBatch(getFirestoreDb());
   sections.docs.forEach((sectionDoc) => batch.delete(sectionDoc.ref));
   batch.delete(projectRef);
   await batch.commit();
@@ -172,11 +180,12 @@ export async function deleteUserScoresFromFirestore(uid: string): Promise<void> 
     .filter(([key]) => key.startsWith(`${uid}/`))
     .map(([, write]) => write.catch(() => undefined));
   await Promise.all(pendingWrites);
-  const projects = await getDocs(collection(firestore, 'users', uid, 'projects'));
+  const db = getFirestoreDb();
+  const projects = await getDocs(collection(db, 'users', uid, 'projects'));
   for (const projectDoc of projects.docs) {
     await deleteScoreFromFirestore(uid, projectDoc.id);
   }
 
-  const userRef = doc(firestore, 'users', uid);
+  const userRef = doc(db, 'users', uid);
   if ((await getDoc(userRef)).exists()) await deleteDoc(userRef);
 }

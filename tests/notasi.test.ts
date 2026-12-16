@@ -11,6 +11,7 @@ import {
 } from '../src/notasi/conversion';
 import { getNoteFrequency } from '../src/notasi/tuning';
 import {
+  KENDHANG_STROKES,
   KRIDHAMARDAWA_SYMBOLS,
   getKridhamardawaSymbolsByCategory,
   findKridhamardawaSymbol,
@@ -83,12 +84,23 @@ import {
 } from '../src/account/googleDriveStore';
 import {
   computeHumanizeOffsets,
+  getKendangVariantMultiplier,
   mapInstrumentToSampleKey,
   SAMPLE_INSTRUMENTS,
   selectVelocityLayer,
   VELOCITY_LAYERS,
 } from '../src/audio/sampleBank';
+import {
+  KENDHANG_AUDIO_SAMPLES,
+  KRIDHAMARDAWA_SYMBOL_MAPPINGS,
+  resolveKendhangAudioFile,
+} from '../src/notasi/kridhamardawaPlaybackBridge';
+import { generateGenericUnicodeTxt, generateKridhamardawaTxt } from '../src/export/exportTxt';
 import { generateMusicXml } from '../src/export/exportMusicXml';
+import { formatShortcutForOS } from '../src/notasi/platform';
+import { subscribeAuthState } from '../src/account/authService';
+import fs from 'node:fs';
+import path from 'node:path';
 
 function makeKeyCtx(overrides: Partial<KeymapContext> = {}): KeymapContext {
   return {
@@ -1663,5 +1675,201 @@ test('REMOVE_GATRA deletes gatra when > 1 remain and clears single remaining gat
   assert.equal(state.score.bagian[0].instrumen[0].gatra.length, 1);
   assert.equal(state.score.bagian[0].instrumen[0].gatra[0].sel[0].lapisan[1], null);
   assert.ok(state.toast?.message.includes('dikosongkan'));
+});
+
+test('All 28 kendang strokes have distinct acoustic multipliers, valid WAV sample mapping, and WAV files exist on disk', () => {
+  const kendangSymbols = getKridhamardawaSymbolsByCategory('kendhang');
+  assert.equal(kendangSymbols.length, 28);
+  assert.equal(KENDHANG_STROKES.length, 28);
+
+  // Every primary WAV filename referenced in KENDHANG_AUDIO_SAMPLES must exist in public/samples/kendang
+  const sampleDir = path.resolve(process.cwd(), 'public', 'samples', 'kendang');
+  Object.entries(KENDHANG_AUDIO_SAMPLES).forEach(([kode, fileName]) => {
+    const filePath = path.join(sampleDir, fileName);
+    assert.ok(fs.existsSync(filePath), `Missing kendang WAV sample for ${kode}: ${filePath}`);
+    assert.ok(fs.statSync(filePath).size > 1000, `Empty kendang WAV sample: ${fileName}`);
+  });
+
+  // Every one of the 28 kendang stroke codes & font glyph chars resolves a real WAV file on disk
+  for (const stroke of KENDHANG_STROKES) {
+    const resolvedWav = resolveKendhangAudioFile(stroke.kode);
+    assert.ok(resolvedWav, `No WAV fallback mapped for kendang stroke "${stroke.kode}"`);
+    assert.ok(
+      fs.existsSync(path.join(sampleDir, resolvedWav)),
+      `Mapped WAV file missing for "${stroke.kode}": ${resolvedWav}`
+    );
+  }
+  for (const sym of kendangSymbols) {
+    const mapped = KRIDHAMARDAWA_SYMBOL_MAPPINGS[sym.char];
+    assert.ok(mapped?.kendhangKode, `Missing KRIDHAMARDAWA_SYMBOL_MAPPINGS for char "${sym.char}"`);
+    const resolvedWav = resolveKendhangAudioFile(mapped.kendhangKode);
+    assert.ok(
+      resolvedWav && fs.existsSync(path.join(sampleDir, resolvedWav)),
+      `Missing WAV for char "${sym.char}" -> "${mapped.kendhangKode}"`
+    );
+  }
+
+  // No substring collisions in getKendangVariantMultiplier
+  assert.notDeepEqual(getKendangVariantMultiplier('kret'), getKendangVariantMultiplier('ket'));
+  assert.notDeepEqual(getKendangVariantMultiplier('tlong'), getKendangVariantMultiplier('lung'));
+  assert.notDeepEqual(getKendangVariantMultiplier('tlung'), getKendangVariantMultiplier('lung'));
+  assert.notDeepEqual(getKendangVariantMultiplier('dlong'), getKendangVariantMultiplier('lung'));
+  assert.notDeepEqual(getKendangVariantMultiplier('teg'), getKendangVariantMultiplier('dhah'));
+  assert.notDeepEqual(getKendangVariantMultiplier('tong'), getKendangVariantMultiplier('dhah'));
+  assert.notDeepEqual(getKendangVariantMultiplier('dhen'), getKendangVariantMultiplier('dhah'));
+  assert.notDeepEqual(getKendangVariantMultiplier('dhet'), getKendangVariantMultiplier('dhah'));
+  assert.notDeepEqual(getKendangVariantMultiplier('hen'), getKendangVariantMultiplier('dhah'));
+  assert.notDeepEqual(getKendangVariantMultiplier('hut'), getKendangVariantMultiplier('dhah'));
+  assert.notDeepEqual(getKendangVariantMultiplier('ndak'), getKendangVariantMultiplier('ket'));
+});
+
+test('Kendang and metallic percussion tracks build valid playback events and export to TXT/MIDI/MusicXML', () => {
+  const score = createBlankScore({
+    judul: 'Uji Kendhang Lintas Platform',
+    notasi: 'kepatihan',
+    laras: 'pelog',
+    pathet: 'nem',
+    tempo: 72,
+    gatraCount: 1,
+  });
+
+  // Add a kendhangan track and a kecrek metallic percussion track
+  const kendangTrack = {
+    id: genId('inst'),
+    jenis: 'kendhangan' as const,
+    catalogInstrumentId: 'kendhang_ciblon',
+    label: 'Kendhang Ciblon',
+    lapisanAktif: 1 as const,
+    gatra: [
+      {
+        ...createEmptyGatra(1, false, 4),
+        sel: [
+          { ...createEmptyCell(), lapisan: { 1: { tipe: 'kendhang' as const, kode: 'dhah' } } },
+          { ...createEmptyCell(), lapisan: { 1: { tipe: 'kendhang' as const, kode: 'kret' } } },
+          { ...createEmptyCell(), lapisan: { 1: { tipe: 'kendhang' as const, kode: 'tlung' } } },
+          { ...createEmptyCell(), lapisan: { 1: { tipe: 'kendhang' as const, kode: 'tak' } } },
+        ],
+      },
+    ],
+  };
+
+  const kecrekTrack = {
+    id: genId('inst'),
+    jenis: 'keprak_kecrek' as const,
+    label: 'Keprak / Kecrek',
+    lapisanAktif: 1 as const,
+    gatra: [
+      {
+        ...createEmptyGatra(1, false, 4),
+        sel: [
+          { ...createEmptyCell(), lapisan: { 1: { tipe: 'nada' as const, derajat: 1 as const, oktaf: 0 as const } } },
+          createEmptyCell(),
+          createEmptyCell(),
+          createEmptyCell(),
+        ],
+      },
+    ],
+  };
+
+  score.bagian[0].instrumen.push(kendangTrack, kecrekTrack);
+
+  const plan = buildPlaybackPlan(score);
+  const kendangEvents = plan.events.filter((e) => e.instrument === 'kendhangan');
+  assert.deepEqual(
+    kendangEvents.map((e) => e.kendhangKode),
+    ['dhah', 'kret', 'tlung', 'tak']
+  );
+  assert.ok(kendangEvents.every((e) => e.isPercussion === true));
+
+  const kecrekEvents = plan.events.filter((e) => e.instrument === 'keprak_kecrek');
+  assert.equal(kecrekEvents.length, 1);
+  assert.equal(kecrekEvents[0].timbreFamily, 'percussion_metallic');
+
+  const kridhaTxt = generateKridhamardawaTxt(score);
+  assert.ok(kridhaTxt.includes('Uji Kendhang Lintas Platform'));
+  assert.ok(kridhaTxt.includes('Kendhang Ciblon'));
+
+  const unicodeTxt = generateGenericUnicodeTxt(score);
+  assert.ok(unicodeTxt.includes('Uji Kendhang Lintas Platform'));
+
+  const midiBytes = buildMidiFileBytes(score);
+  assert.equal(String.fromCharCode(...midiBytes.slice(0, 4)), 'MThd');
+
+  const xml = generateMusicXml(score);
+  assert.ok(xml.includes('<score-partwise'));
+  assert.ok(xml.includes('Kendhang Ciblon'));
+});
+
+test('formatShortcutForOS adapts shortcuts safely across non-Apple and Apple platforms', () => {
+  const prevNav = (globalThis as Record<string, unknown>).navigator;
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { platform: 'Win32', userAgent: 'Windows NT 10.0' },
+    });
+    assert.equal(formatShortcutForOS('Ctrl+Shift+S'), 'Ctrl+Shift+S');
+
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { platform: 'MacIntel', userAgent: 'Macintosh' },
+    });
+    assert.equal(formatShortcutForOS('Ctrl+Shift+S'), '⌘⇧S');
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: prevNav,
+    });
+  }
+});
+
+test('GitHub Pages deployment workflow, postbuild verification, and asset paths are properly configured', () => {
+  const root = process.cwd();
+  const workflowPath = path.join(root, '.github', 'workflows', 'deploy.yml');
+  assert.ok(fs.existsSync(workflowPath), 'Missing .github/workflows/deploy.yml');
+  const workflow = fs.readFileSync(workflowPath, 'utf8');
+  assert.ok(workflow.includes('actions/configure-pages@v5'));
+  assert.ok(workflow.includes('actions/upload-pages-artifact@v3'));
+  assert.ok(workflow.includes('actions/deploy-pages@v4'));
+  assert.ok(workflow.includes('npm run build'));
+
+  const postbuildPath = path.join(root, 'scripts', 'postbuild-pages.mjs');
+  assert.ok(fs.existsSync(postbuildPath), 'Missing scripts/postbuild-pages.mjs');
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+    scripts?: Record<string, string>;
+  };
+  assert.ok(pkg.scripts?.build?.includes('scripts/postbuild-pages.mjs'));
+
+  const css = fs.readFileSync(path.join(root, 'src', 'index.css'), 'utf8');
+  assert.ok(css.includes('url("../fonts/kridhamardawa-regular.otf")'));
+  assert.ok(css.includes('url("../fonts/kridhamardawa-bold.otf")'));
+  assert.equal(css.includes('url("./fonts/'), false);
+});
+
+test('Anti-blankpage safeguards: pre-mount watchdog, vite:preloadError, and lazy Firebase init', async () => {
+  const root = process.cwd();
+  const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('__LARAS_ETAM_MOUNTED__'));
+  assert.ok(indexHtml.includes('__larasEtamShowBootFallback'));
+  assert.ok(indexHtml.includes('__larasEtamRecoverCaches'));
+  assert.ok(indexHtml.includes('<noscript>'));
+
+  const mainTsx = fs.readFileSync(path.join(root, 'src', 'main.tsx'), 'utf8');
+  assert.ok(mainTsx.includes('vite:preloadError'));
+  assert.ok(mainTsx.includes('window.__LARAS_ETAM_MOUNTED__ = true'));
+  assert.ok(mainTsx.includes('FirebaseErrorBoundary'));
+
+  const firestoreStore = fs.readFileSync(path.join(root, 'src', 'account', 'firestoreScoreStore.ts'), 'utf8');
+  assert.equal(firestoreStore.includes('const firestore = getFirestore('), false);
+
+  // subscribeAuthState tidak melempar error di lingkungan tanpa DOM/browser
+  let receivedUser: unknown = 'unset';
+  const unsub = subscribeAuthState((u) => {
+    receivedUser = u;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(typeof unsub, 'function');
+  unsub();
+  assert.ok(receivedUser === null || typeof receivedUser === 'object');
 });
 

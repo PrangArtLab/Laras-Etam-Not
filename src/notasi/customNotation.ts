@@ -4,6 +4,7 @@ import {
   CustomNotationPack,
   Score,
 } from '../model/types';
+import { triggerBlobDownload } from '../export/downloadHelper';
 
 const CUSTOM_PACKS_STORAGE_KEY = 'tamu:laras_etam_npack_v1';
 
@@ -159,13 +160,8 @@ export function resolveCustomGlyph(
 export function exportNpackJson(pack: CustomNotationPack): void {
   const payload = JSON.stringify(pack, null, 2);
   const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
   const slug = (pack.nama || 'custom-pack').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${slug}.npack.json`;
-  a.click();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, `${slug}.npack.json`);
 }
 
 export function parseNpackJson(raw: string): CustomNotationPack {

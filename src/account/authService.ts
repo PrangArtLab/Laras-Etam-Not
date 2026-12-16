@@ -18,7 +18,7 @@ import {
   User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { getFirebaseAuth } from './firebaseClient';
+import { getFirebaseAuth, getFirebaseAuthSafe } from './firebaseClient';
 import { idbGetKv, idbPutKv } from '../editor/localDb';
 
 export const GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
@@ -266,13 +266,22 @@ function buildGoogleDriveProvider(forceConsent = false): GoogleAuthProvider {
 }
 
 export function subscribeAuthState(callback: (user: User | null) => void): () => void {
-  const auth = getFirebaseAuth();
-  return onAuthStateChanged(auth, (user) => {
-    if (user?.emailVerified) {
-      saveVerifiedSessionCache(user);
-    }
-    callback(user);
-  });
+  const auth = getFirebaseAuthSafe();
+  if (!auth) {
+    queueMicrotask(() => callback(null));
+    return () => {};
+  }
+  try {
+    return onAuthStateChanged(auth, (user) => {
+      if (user?.emailVerified) {
+        saveVerifiedSessionCache(user);
+      }
+      callback(user);
+    });
+  } catch {
+    queueMicrotask(() => callback(null));
+    return () => {};
+  }
 }
 
 export interface GoogleSignInOutcome {
@@ -437,7 +446,8 @@ export async function signInWithGoogleRedirect(): Promise<void> {
 }
 
 export async function completeGoogleRedirectSignIn(): Promise<User | null> {
-  const auth = getFirebaseAuth();
+  const auth = getFirebaseAuthSafe();
+  if (!auth) return null;
   const result = await getRedirectResult(auth);
   if (!result) return null;
   const oauthCred = GoogleAuthProvider.credentialFromResult(result);
@@ -562,10 +572,12 @@ export async function logoutUser(): Promise<void> {
       }
     }
   }
-  const auth = getFirebaseAuth();
-  await signOut(auth).catch(() => {
-    // Abaikan jika sesi aktif berasal dari Google Identity Services
-  });
+  const auth = getFirebaseAuthSafe();
+  if (auth) {
+    await signOut(auth).catch(() => {
+      // Abaikan jika sesi aktif berasal dari Google Identity Services
+    });
+  }
 }
 
 export function formatFirebaseAuthError(

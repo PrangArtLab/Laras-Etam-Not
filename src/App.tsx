@@ -1139,15 +1139,14 @@ export default function App() {
   const previewInsertedKendhang = useCallback(
     (kode: string) => {
       try {
-        const previewInst =
-          activeInstrument.includes('kendhang') || activeInstrument === 'kendhangan'
-            ? activeInstrument
-            : 'kendhangan';
-        sharedAudioEngine.previewSingleNote(
+        const isKendangTrack =
+          activeInstrument.includes('kendhang') || activeInstrument === 'kendhangan';
+        const previewInst = isKendangTrack ? activeInstrument : 'kendhangan';
+        void sharedAudioEngine.previewSingleNote(
           110,
           [],
           previewInst,
-          activeCatalogInstrumentId,
+          isKendangTrack ? activeCatalogInstrumentId : undefined,
           'normal',
           kode
         );

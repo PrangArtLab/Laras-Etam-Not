@@ -7,7 +7,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
-    "build": "vite build && node scripts/build-offline.mjs && touch dist/.nojekyll && cp dist/index.html dist/404.html",
+    "build": "vite build && node scripts/build-offline.mjs && node scripts/postbuild-pages.mjs",
     "build:offline": "node scripts/build-offline.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist .tmp-offline-dist",

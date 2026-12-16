@@ -1,6 +1,7 @@
 import { Score, TuningMap } from '../model/types';
 import { buildPlaybackPlan } from '../playback/scheduler';
 import { DEFAULT_TUNING } from '../notasi/tuning';
+import { triggerBlobDownload } from './downloadHelper';
 
 function writeVarLen(value: number): number[] {
   let v = Math.max(0, Math.floor(value));
@@ -134,12 +135,7 @@ export function downloadScoreMidi(
 ): void {
   const fileBytes = buildMidiFileBytes(score, tuning);
   const blob = new Blob([fileBytes.slice()], { type: 'audio/midi' });
-  const url = URL.createObjectURL(blob);
   const slug =
     (score.judul || 'partitur').toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'partitur';
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${slug}.mid`;
-  a.click();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, `${slug}.mid`);
 }

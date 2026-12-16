@@ -10,6 +10,7 @@ import {
   LarasEtamBackupArchive,
   parseBackupArchive,
 } from '../editor/backupArchive';
+import { triggerBlobDownload } from '../export/downloadHelper';
 import {
   CustomNotationPack,
   EditorPreferences,
@@ -68,14 +69,9 @@ export function DownloadCenterModal({
     try {
       const backup = await exportFullWorkspaceBackup();
       const blob = new Blob([JSON.stringify(backup, null, 2)], {
-        type: 'application/json',
+        type: 'application/json;charset=utf-8',
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `laras-etam-cadangan-penuh-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, `laras-etam-cadangan-penuh-${new Date().toISOString().slice(0, 10)}.json`);
       onNotify('info', 'Cadangan penuh ruang kerja (.json) berhasil diunduh.');
     } catch (err) {
       onNotify(

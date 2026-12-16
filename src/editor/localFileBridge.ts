@@ -1,5 +1,6 @@
 import { Score } from '../model/types';
 import { migrateScoreToCurrentVersion } from '../model/migration';
+import { triggerBlobDownload } from '../export/downloadHelper';
 
 export interface FilePickerHandle {
   name: string;
@@ -7,6 +8,15 @@ export interface FilePickerHandle {
     write: (data: string) => Promise<void>;
     close: () => Promise<void>;
   }>;
+}
+
+function isRunningInCrossOriginFrame(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
 }
 
 export async function openLocalScoreFile(): Promise<{
@@ -27,7 +37,7 @@ export async function openLocalScoreFile(): Promise<{
     >;
   };
 
-  if (typeof win.showOpenFilePicker === 'function') {
+  if (typeof win.showOpenFilePicker === 'function' && !isRunningInCrossOriginFrame()) {
     try {
       const [handle] = await win.showOpenFilePicker({
         types: [
@@ -48,7 +58,10 @@ export async function openLocalScoreFile(): Promise<{
       };
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return null;
-      throw err;
+      if (!(err instanceof DOMException && err.name === 'SecurityError')) {
+        throw err;
+      }
+      // Jatuhkan ke <input type="file"> jika diblokir oleh sandbox/iframe
     }
   }
 
@@ -56,8 +69,42 @@ export async function openLocalScoreFile(): Promise<{
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.json,application/json';
+    input.style.display = 'none';
+    document.body.appendChild(input);
+
+    let settled = false;
+    const cleanup = () => {
+      input.onchange = null;
+      input.removeEventListener('cancel', onCancel);
+      window.removeEventListener('focus', onWindowFocus);
+      if (input.parentNode) {
+        input.parentNode.removeChild(input);
+      }
+    };
+    const onCancel = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(null);
+    };
+    const onWindowFocus = () => {
+      window.setTimeout(() => {
+        if (!settled && (!input.files || input.files.length === 0)) {
+          settled = true;
+          cleanup();
+          resolve(null);
+        }
+      }, 350);
+    };
+
+    input.addEventListener('cancel', onCancel);
+    window.addEventListener('focus', onWindowFocus, { once: true });
+
     input.onchange = async () => {
+      if (settled) return;
+      settled = true;
       const file = input.files?.[0];
+      cleanup();
       if (!file) {
         resolve(null);
         return;
@@ -94,15 +141,21 @@ export async function saveScoreToLocalFile(
   const suggestedName = `${slug}.laras.json`;
 
   if (existingHandle && !forcePromptNewFile && typeof existingHandle.createWritable === 'function') {
-    const writable = await existingHandle.createWritable();
-    await writable.write(json);
-    await writable.close();
-    return {
-      cancelled: false,
-      handle: existingHandle,
-      fileName: existingHandle.name,
-      method: 'fs-handle',
-    };
+    try {
+      const writable = await existingHandle.createWritable();
+      await writable.write(json);
+      await writable.close();
+      return {
+        cancelled: false,
+        handle: existingHandle,
+        fileName: existingHandle.name,
+        method: 'fs-handle',
+      };
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'SecurityError')) {
+        throw err;
+      }
+    }
   }
 
   const win = window as Window & {
@@ -115,7 +168,7 @@ export async function saveScoreToLocalFile(
     }>;
   };
 
-  if (typeof win.showSaveFilePicker === 'function') {
+  if (typeof win.showSaveFilePicker === 'function' && !isRunningInCrossOriginFrame()) {
     try {
       const handle = await win.showSaveFilePicker({
         suggestedName,
@@ -139,17 +192,15 @@ export async function saveScoreToLocalFile(
       if (err instanceof DOMException && err.name === 'AbortError') {
         return { cancelled: true, handle: existingHandle, fileName: null, method: 'fs-handle' };
       }
-      throw err;
+      if (!(err instanceof DOMException && err.name === 'SecurityError')) {
+        throw err;
+      }
+      // Jatuhkan ke unduhan Blob standar jika diblokir oleh sandbox/iframe
     }
   }
 
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = suggestedName;
-  a.click();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, suggestedName);
   return {
     cancelled: false,
     handle: null,

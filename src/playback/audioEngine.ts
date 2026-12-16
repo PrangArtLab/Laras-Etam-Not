@@ -15,6 +15,7 @@ import {
   KENDHANG_SAMPLE_FALLBACKS,
   resolveKendhangAudioFile,
 } from '../notasi/kridhamardawaPlaybackBridge';
+import { synthesizeKendhangStroke } from '../audio/kendangSynth';
 import { ArticulationType, DYNAMIC_VELOCITY_MAP } from '../audio/AudioEngine';
 import { resolveCatalogInstrument } from '../audio/instrumentCatalog';
 import {
@@ -114,10 +115,26 @@ export class GamelanAudioEngine {
   private isPausedFlag = false;
   private isRunning = false;
   private loopFlag = false;
+  private playSessionToken = 0;
+  private gestureUnlockBound = false;
   private callbacks: PlaybackCallbacks = {};
   private timeData = new Float32Array(256);
 
+  private bindGestureUnlocker(): void {
+    if (this.gestureUnlockBound || typeof window === 'undefined') return;
+    this.gestureUnlockBound = true;
+    const unlock = () => {
+      if (this.ctx && (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted')) {
+        void this.ctx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('touchstart', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+  }
+
   private ensureContext(): AudioContext {
+    this.bindGestureUnlocker();
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
@@ -164,10 +181,22 @@ export class GamelanAudioEngine {
       this.analyser.connect(this.ctx.destination);
     }
 
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+    if (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted') {
+      void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  private async ensureContextReady(): Promise<AudioContext> {
+    const ctx = this.ensureContext();
+    if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted') {
+      try {
+        await ctx.resume();
+      } catch {
+        // Browser belum mengizinkan resume; lanjutkan agar fallback tetap jalan
+      }
+    }
+    return ctx;
   }
 
   public getSampleBankStatus(): SampleBankStatusSnapshot {
@@ -222,8 +251,13 @@ export class GamelanAudioEngine {
 
         const url = `${normalizedRoot}${this.kendhangSampleBaseUrl}${encodeURIComponent(fileName)}`;
         const promise = (async (): Promise<AudioBuffer | null> => {
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timeoutId =
+            typeof window !== 'undefined' && controller
+              ? window.setTimeout(() => controller.abort(), 2500)
+              : null;
           try {
-            const res = await fetch(url);
+            const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
             if (!res.ok) return null;
             const contentType = res.headers.get('content-type') ?? '';
             if (contentType.includes('text/html')) return null;
@@ -234,6 +268,7 @@ export class GamelanAudioEngine {
           } catch {
             return null;
           } finally {
+            if (timeoutId !== null) window.clearTimeout(timeoutId);
             this.kendhangWavLoading.delete(primaryKey);
           }
         })();
@@ -298,37 +333,36 @@ export class GamelanAudioEngine {
     return prev;
   }
 
-  public previewSingleNote(
+  public async previewSingleNote(
     freqHz: number,
     mods: string[] = [],
     instrument: InstrumentType = 'balungan',
     catalogInstrumentId?: string,
     articulation: ArticulationType = 'normal',
     kendhangKode?: string
-  ): void {
-    const ctx = this.ensureContext();
+  ): Promise<void> {
+    const ctx = await this.ensureContextReady();
     if (!this.masterGain) return;
     const cat = getInstrumentCatalogEntry(instrument);
-    const sampleKey = mapInstrumentToSampleKey(
-      instrument,
-      catalogInstrumentId ?? resolveCatalogInstrument(instrument)?.id,
-      cat.timbreFamily
-    );
-    void sharedSampleBank.ensureInstrumentSamples(sampleKey, ctx);
-    if (sampleKey === 'kendang' || kendhangKode) {
-      void this.ensureKendhangWavSamples(ctx, kendhangKode ? [kendhangKode] : undefined);
-    }
+    const resolvedCatId = catalogInstrumentId ?? resolveCatalogInstrument(instrument)?.id;
+    const sampleKey = mapInstrumentToSampleKey(instrument, resolvedCatId, cat.timbreFamily);
 
-    const now = ctx.currentTime + 0.01;
+    const loads: Promise<unknown>[] = [sharedSampleBank.ensureInstrumentSamples(sampleKey, ctx)];
+    if (sampleKey === 'kendang' || kendhangKode || cat.isPercussion) {
+      loads.push(this.ensureKendhangWavSamples(ctx, kendhangKode ? [kendhangKode] : ['dhah']));
+    }
+    await Promise.all(loads);
+
+    const now = ctx.currentTime + 0.015;
     const ev: PlaybackEvent = {
       startTimeSec: 0,
       durationSec: 0.72,
       frequencyHz: freqHz,
       instrument,
-      catalogInstrumentId: catalogInstrumentId ?? resolveCatalogInstrument(instrument)?.id,
+      catalogInstrumentId: resolvedCatId,
       timbreFamily: cat.timbreFamily,
       gmProgram: cat.gmProgram,
-      isPercussion: cat.isPercussion,
+      isPercussion: cat.isPercussion || Boolean(kendhangKode),
       percussionMidiNote: cat.percussionMidiNote,
       kendhangKode,
       isGong: mods.includes('G') || mods.includes('S0') || mods.includes('S9') || mods.includes('SG'),
@@ -350,18 +384,20 @@ export class GamelanAudioEngine {
     }
   }
 
-  public start(plan: PlaybackPlan, opts: StartPlaybackOptions = {}): void {
+  public async start(plan: PlaybackPlan, opts: StartPlaybackOptions = {}): Promise<void> {
+    const token = ++this.playSessionToken;
     this.clearTimerOnly();
-    const ctx = this.ensureContext();
     this.plan = plan;
     this.loopFlag = Boolean(opts.loop);
     if (opts.tuning) this.tuning = opts.tuning;
     this.callbacks = opts.callbacks ?? {};
     const offset = opts.resumeFromOffsetSec ?? 0;
     this.isPausedFlag = false;
-    this.isRunning = true;
 
-    // Lazy-load seluruh sampel instrumen yang dipakai pada rencana pemutaran ini
+    const ctx = await this.ensureContextReady();
+    if (token !== this.playSessionToken) return;
+
+    // Muat seluruh sampel instrumen & kendhang WAV yang dipakai sebelum menjadwalkan tick
     const sampleKeys = new Set<SampleInstrumentKey>();
     for (const ev of plan.events) {
       if (ev.isMetronome) continue;
@@ -371,16 +407,22 @@ export class GamelanAudioEngine {
       if (ev.isKempul) sampleKeys.add('kempul');
       if (ev.isKethuk) sampleKeys.add('kendang');
     }
-    sampleKeys.forEach((k) => {
-      void sharedSampleBank.ensureInstrumentSamples(k, ctx);
-    });
+
+    const preloadTasks: Promise<unknown>[] = Array.from(sampleKeys).map((k) =>
+      sharedSampleBank.ensureInstrumentSamples(k, ctx)
+    );
     if (sampleKeys.has('kendang')) {
       const usedKodes = plan.events
         .map((e) => e.kendhangKode)
         .filter((k): k is string => Boolean(k));
-      void this.ensureKendhangWavSamples(ctx, usedKodes.length > 0 ? usedKodes : undefined);
+      preloadTasks.push(
+        this.ensureKendhangWavSamples(ctx, usedKodes.length > 0 ? usedKodes : undefined)
+      );
     }
+    await Promise.all(preloadTasks);
+    if (token !== this.playSessionToken) return;
 
+    this.isRunning = true;
     this.nextEventIdx = plan.events.findIndex((e) => e.startTimeSec >= offset);
     if (this.nextEventIdx < 0) this.nextEventIdx = 0;
     this.startCtxTime = ctx.currentTime - offset;
@@ -389,6 +431,7 @@ export class GamelanAudioEngine {
   }
 
   public pause(): void {
+    this.playSessionToken += 1;
     if (!this.isRunning || !this.ctx) return;
     this.pausedOffsetSec = Math.max(0, this.ctx.currentTime - this.startCtxTime);
     this.isPausedFlag = true;
@@ -398,6 +441,7 @@ export class GamelanAudioEngine {
   }
 
   public stop(): void {
+    this.playSessionToken += 1;
     this.isRunning = false;
     this.isPausedFlag = false;
     this.pausedOffsetSec = 0;
@@ -518,6 +562,7 @@ export class GamelanAudioEngine {
       slideDurationSec?: number;
       customBuffer?: AudioBuffer;
       isNaturalDecayInstrument?: boolean;
+      playbackRateScale?: number;
     }
   ): (t: number, fade: number) => void {
     const rrIdx = opts?.rrIndex ?? this.nextRoundRobin(sampleKey);
@@ -542,7 +587,7 @@ export class GamelanAudioEngine {
     const safeFreq = Math.max(24, Math.min(8000, freqHz));
     const targetRate =
       sampleKey === 'kendang'
-        ? 1.0
+        ? Math.max(0.55, Math.min(1.65, opts?.playbackRateScale ?? 1.0))
         : Math.max(0.2, Math.min(4.5, safeFreq / entry.rootFreqHz));
 
     if (opts?.slideFromFreqHz && opts.slideFromFreqHz > 20 && sampleKey !== 'kendang') {
@@ -682,15 +727,19 @@ export class GamelanAudioEngine {
         : 0.22
       : Math.max(0.05, Math.min(1.5, ch.volume * (ev.gainMultiplier ?? 1) * humanize.velocityScale));
 
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = ev.isMetronome ? 0 : ch.pan;
-    trackGain.connect(panner);
-    panner.connect(destination);
+    let outRoute: AudioNode = trackGain;
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = ev.isMetronome ? 0 : ch.pan;
+      trackGain.connect(panner);
+      outRoute = panner;
+    }
+    outRoute.connect(destination);
 
     if (!ev.isMetronome && wetDestination && (ch.reverbSend ?? 0) > 0.005) {
       const sendGain = ctx.createGain();
       sendGain.gain.value = Math.max(0, Math.min(1, ch.reverbSend * this.masterVolume));
-      panner.connect(sendGain);
+      outRoute.connect(sendGain);
       sendGain.connect(wetDestination);
     }
 
@@ -700,7 +749,7 @@ export class GamelanAudioEngine {
       const src = ctx.createBufferSource();
       src.buffer = clickBuf;
       src.connect(trackGain);
-      src.start(startTime);
+      src.start(Math.max(ctx.currentTime, startTime));
       return;
     }
 
@@ -750,16 +799,42 @@ export class GamelanAudioEngine {
       return;
     }
 
-    // 2. Perkusi / Kendhang berbasis 16 sampel WAV Kridhamardawa (fallback ke sampleBank)
+    // 2. Perkusi / Kendhang berbasis 16 sampel WAV Kridhamardawa (fallback ke sintesis/sampleBank)
     if (
       ev.isPercussion ||
       family.startsWith('percussion_') ||
       ev.instrument === 'kendhangan' ||
       sampleKey === 'kendang'
     ) {
+      const instDescriptor = `${ev.catalogInstrumentId ?? ''} ${ev.instrument}`.toLowerCase();
+      if (family === 'percussion_metallic' && !resolveKendhangAudioFile(ev.kendhangKode)) {
+        synthesizeKendhangStroke(ctx, trackGain, {
+          kode: instDescriptor,
+          instrumentId: ev.catalogInstrumentId ?? ev.instrument,
+          timbreFamily: family,
+          startTime: effectiveStart,
+          velocity: noteVel,
+          isMetallic: true,
+        });
+        return;
+      }
+
       const kode = (ev.kendhangKode ?? 'dhah').toLowerCase();
       const primaryKey = this.resolvePrimaryKendhangKey(kode);
       const wavBuf = this.kendhangWavBuffers.get(primaryKey);
+      const kendangSizeRate =
+        instDescriptor.includes('ketipung') ||
+        instDescriptor.includes('rebana') ||
+        instDescriptor.includes('darbuka') ||
+        instDescriptor.includes('bongo')
+          ? 1.28
+          : instDescriptor.includes('ageng') ||
+            instDescriptor.includes('bedug') ||
+            instDescriptor.includes('babon') ||
+            instDescriptor.includes('taiko')
+          ? 0.8
+          : 1.0;
+
       const stopper = this.playBufferVoice(
         ctx,
         trackGain,
@@ -770,9 +845,10 @@ export class GamelanAudioEngine {
         noteVel,
         articulation,
         {
-          kendangKode: primaryKey,
+          kendangKode: wavBuf ? primaryKey : kode,
           customBuffer: wavBuf,
           isNaturalDecayInstrument: true,
+          playbackRateScale: kendangSizeRate,
         }
       );
       if (needsChoke) voiceMap.set(ev.instrument, { stopAt: stopper });
